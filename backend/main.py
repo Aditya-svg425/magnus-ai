@@ -1,5 +1,6 @@
 import base64
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -40,7 +41,78 @@ load_dotenv(BACKEND_DIR / ".env")
 load_dotenv(BASE_DIR / ".env")
 
 MODEL_ID = os.getenv("GEMINI_MODEL_ID", "gemini-3.5-flash-lite")
+DEFAULT_FALLBACK_MODELS = "gemini-3.8-flash,gemini-2.5-flash-lite"
 MAX_IMAGE_BYTES = int(os.getenv("MAX_IMAGE_BYTES", str(8 * 1024 * 1024)))
+
+
+def get_model_candidates() -> list[str]:
+    primary = (os.getenv("GEMINI_MODEL_ID") or MODEL_ID).strip()
+    raw_fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", DEFAULT_FALLBACK_MODELS)
+    candidates = [primary] if primary else []
+    for item in raw_fallbacks.split(","):
+        model_name = item.strip()
+        if model_name and model_name not in candidates:
+            candidates.append(model_name)
+    return candidates
+
+
+def is_transient_ai_error(exc: Exception) -> bool:
+    msg = str(exc).upper()
+    return any(
+        token in msg
+        for token in (
+            "503",
+            "UNAVAILABLE",
+            "429",
+            "RESOURCE_EXHAUSTED",
+            "HIGH DEMAND",
+            "OVERLOADED",
+            "DEADLINE_EXCEEDED",
+        )
+    )
+
+
+def is_model_not_found_error(exc: Exception) -> bool:
+    msg = str(exc).upper()
+    return "404" in msg or "NOT_FOUND" in msg
+
+
+def generate_with_fallback(
+    client: genai.Client, contents: list, system_prompt: str
+) -> str:
+    """Try primary Gemini model with brief retry, then fall back on 503/429 spikes."""
+    candidates = get_model_candidates()
+    last_exc: Optional[Exception] = None
+
+    for idx, model_name in enumerate(candidates):
+        max_attempts = 2 if idx == 0 else 1
+        for attempt in range(max_attempts):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        temperature=0.4,
+                    ),
+                )
+                return response.text or "Sorry, I couldn't generate an answer for that."
+            except Exception as exc:
+                last_exc = exc
+                if is_transient_ai_error(exc):
+                    if attempt + 1 < max_attempts:
+                        time.sleep(0.8)
+                    continue
+                if is_model_not_found_error(exc) and idx + 1 < len(candidates):
+                    break
+                raise HTTPException(status_code=500, detail=f"AI error: {exc}") from exc
+
+    if last_exc and is_transient_ai_error(last_exc):
+        raise HTTPException(
+            status_code=503,
+            detail="The AI service is temporarily experiencing high demand. Please retry in a few seconds.",
+        ) from last_exc
+    raise HTTPException(status_code=500, detail=f"AI error: {last_exc}")
 
 
 def get_allowed_origins() -> list[str]:
@@ -260,18 +332,7 @@ def ask_magnus(req: AskRequest):
     contents.append(prompt_text)
 
     client = get_genai_client()
-    try:
-        response = client.models.generate_content(
-            model=MODEL_ID,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=0.4,
-            ),
-        )
-        answer = response.text or "Sorry, I couldn't generate an answer for that."
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"AI error: {exc}") from exc
+    answer = generate_with_fallback(client, contents, system_prompt)
 
     saved_question = question if question else "[Photo Question]"
     created_at = datetime.now().strftime("%Y-%m-%d %H:%M")
