@@ -1,4 +1,8 @@
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+const rawBase = (import.meta.env.VITE_API_BASE_URL || "")
+  .trim()
+  .replace(/\/+$/, "");
+const API_BASE =
+  rawBase && !/^https?:\/\//i.test(rawBase) ? `https://${rawBase}` : rawBase;
 
 /**
  * Perform a JSON fetch against the FastAPI backend and surface FastAPI error details.

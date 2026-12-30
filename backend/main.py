@@ -47,7 +47,7 @@ def get_allowed_origins() -> list[str]:
     raw = (os.getenv("ALLOWED_ORIGINS") or "*").strip()
     if raw == "*":
         return ["*"]
-    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+    return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
 
 
 def get_genai_client() -> genai.Client:
