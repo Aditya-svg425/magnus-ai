@@ -43,7 +43,7 @@ An adaptive Science tutor built for students from **1st Standard to Graduation (
    - `DATABASE_URL` — PostgreSQL connection string (`postgresql://...?sslmode=require`)
    - `ALLOWED_ORIGINS` — `*` (or your Vercel frontend URL once deployed)
    - `GEMINI_MODEL_ID` *(optional)* — defaults to `gemini-3.5-flash-lite`
-4. Deploy (`backend/vercel.json` routes all requests to `backend/api/index.py`).
+4. Deploy (`backend/vercel.json` uses Vercel's native `fastapi` preset with `backend/main.py`).
 
 ### 2. Deploy Frontend (`frontend/`) on Vercel
 1. Import the same repository as a second Vercel project and set **Root Directory** to `frontend`.
